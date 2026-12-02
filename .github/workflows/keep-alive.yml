@@ -1,0 +1,36 @@
+name: Giữ Supabase luôn hoạt động
+
+# Gửi 1 yêu cầu đọc nhẹ vào Supabase mỗi thứ Hai và thứ Năm (cách nhau 3-4 ngày)
+# để project không bị tạm dừng do 7 ngày không có hoạt động.
+on:
+  schedule:
+    - cron: "0 2 * * 1,4"   # 02:00 UTC = 09:00 giờ Việt Nam
+  workflow_dispatch:         # cho phép bấm chạy tay trong tab Actions
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write   # để tự bật lại lịch chạy ở bước cuối
+    steps:
+      - name: Đọc 1 dòng từ bảng settings
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "Thiếu secret SUPABASE_URL hoặc SUPABASE_ANON_KEY"; exit 1
+          fi
+          code=$(curl -sS -o resp.txt -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/settings?select=id&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          echo "HTTP $code"
+          cat resp.txt
+          [ "$code" = "200" ]
+
+      - name: Gia hạn lịch chạy (chống GitHub tự tắt sau 60 ngày)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable keep-alive.yml --repo "$GITHUB_REPOSITORY"
