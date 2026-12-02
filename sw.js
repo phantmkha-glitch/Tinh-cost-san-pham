@@ -1,5 +1,5 @@
 // Service worker: chạy được khi mạng yếu, luôn ưu tiên bản mới nhất
-const CACHE = "rd-giathanh-v3";
+const CACHE = "rd-giathanh-v4";
 const SHELL = [
   "./", "index.html", "css/app.css", "manifest.webmanifest",
   "js/app.js", "js/ui.js", "js/views-recipe.js", "js/calc.js", "js/config.js", "js/db.js", "js/exporter.js", "js/importer.js", "js/optimize.js", "js/seed.js", "js/seed-ingredients.js",
