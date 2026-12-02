@@ -13,6 +13,8 @@ const products = () => [...new Set([...(S.settings.products || []), ...S.recipes
 const valTxt = (v, mode) => (v === null || v === undefined || v === "" || isNaN(v) ? "" : String(+(mode === "gram" ? +v : +v * 100).toFixed(8)).replace(".", ","));
 const dispVal = (v, mode) => (v === null || v === undefined || isNaN(v) ? "0" : Number(mode === "gram" ? v : v * 100).toLocaleString("vi-VN", { maximumSignificantDigits: 4 }));
 const sgnPct = (d) => (Math.abs(d) < 0.0005 ? "±0%" : (d > 0 ? "+" : "") + fmtPct(d, 1));
+const yVal = (v) => (v === null || v === undefined || v === "" || isNaN(v) ? "" : esc(String(+(+v).toFixed(6)).replace(".", ",")));
+const yPh = (v) => (v === null || v === undefined || isNaN(v) ? "" : String(+(+v).toFixed(4)).replace(".", ","));
 const txtVal = (t, mode) => { const n = parseNum(t); return isNaN(n) ? null : mode === "gram" ? n : n / 100; };
 const specById = (id) => S.packs.find((p) => p.id === id) || S.packs[0] || null;
 let prefSpec = null;
@@ -86,7 +88,9 @@ function linesTable(r, { showRaw = false } = {}) {
         ${showRaw && l.raw_name ? `<div class="small muted">Trong file: ${esc(l.raw_name)}${l.err ? ` · ${status("danger", "Ô lỗi " + l.err)}` : ""}</div>` : ""}</td>
       <td class="num"><input class="cell-input num ${l.err && !computed ? "warn" : ""}" data-f="value" inputmode="decimal" ${computed ? "disabled" : ""} value="${computed ? "" : esc(valTxt(l.value, r.mode))}" placeholder="${computed ? "tự tính" : ""}"></td>
       <td style="text-align:center"><input type="radio" class="chk" name="bal-${r.id}" data-f="balance" ${l.balance ? "checked" : ""} ${l.part === "syrup" || !l.part ? "" : "disabled"} title="Dòng cân bằng (nước) = phần còn lại"></td>
-      <td class="num"><input class="cell-input num" data-f="yield" inputmode="decimal" style="min-width:60px" value="${l.yield !== null && l.yield !== undefined && l.yield !== "" ? esc(String(l.yield).replace(".", ",")) : ""}" placeholder="${esc(String(cl?.Y ?? "").replace(".", ","))}"></td>
+      <td class="num"><input class="cell-input num" data-f="yield" inputmode="decimal" style="min-width:64px" title="Y1 riêng cho dòng này (để trống = theo nguyên liệu)" value="${yVal(l.yield)}" placeholder="${yPh(cl?.Y1)}"></td>
+      <td class="num"><input class="cell-input num" data-f="y2" inputmode="decimal" style="min-width:64px" title="Y2 riêng cho dòng này (để trống = theo nguyên liệu)" value="${yVal(l.y2)}" placeholder="${yPh(cl?.Y2)}"></td>
+      <td class="num" data-c="y">${fmt(cl?.Y, 4)}</td>
       <td class="num" data-c="pct">${fmtPct(cl?.pct, 4)}</td>
       <td class="num" data-c="grams">${fmtSmart(cl?.grams)}</td>
       <td class="num" data-c="price">${fmtSmart(cl?.price)}</td>
@@ -95,9 +99,9 @@ function linesTable(r, { showRaw = false } = {}) {
     </tr>`;
   };
   return `<div class="nn-table-wrap"><table class="nn-table dense"><thead><tr>
-    <th>Nhóm</th><th>Phần</th><th>Nguyên liệu</th><th class="num">Giá trị (${unit})</th><th>Cân bằng</th><th class="num">Y</th><th class="num">% chai</th><th class="num">g / chai</th><th class="num">Đơn giá</th><th class="num">Thành tiền (đ)</th><th></th>
+    <th>Nhóm</th><th>Phần</th><th>Nguyên liệu</th><th class="num">Giá trị (${unit})</th><th>Cân bằng</th><th class="num" title="Định mức bán thành phẩm">Y1</th><th class="num" title="Định mức sản xuất">Y2</th><th class="num" title="Y1 × Y2">Y tổng</th><th class="num">% chai</th><th class="num">g / chai</th><th class="num">Đơn giá</th><th class="num">Thành tiền (đ)</th><th></th>
   </tr></thead><tbody>${r.lines.map(row).join("")}</tbody>
-  <tfoot><tr class="tot"><td colspan="6">Tổng nguyên liệu trong chai</td><td class="num" data-t="pct">${fmtPct(res.lines.reduce((a, l) => a + (l.pct || 0), 0), 3)}</td><td class="num" data-t="grams">${fmtSmart(res.totalGrams)}</td><td></td><td class="num" data-t="cost">${fmt(res.bottleCost, 2)}</td><td></td></tr></tfoot>
+  <tfoot><tr class="tot"><td colspan="8">Tổng nguyên liệu trong chai</td><td class="num" data-t="pct">${fmtPct(res.lines.reduce((a, l) => a + (l.pct || 0), 0), 3)}</td><td class="num" data-t="grams">${fmtSmart(res.totalGrams)}</td><td></td><td class="num" data-t="cost">${fmt(res.bottleCost, 2)}</td><td></td></tr></tfoot>
   </table></div>
   <div class="toolbar" style="margin-top:8px"><button class="nn-btn nn-btn-ghost nn-btn-sm" data-add="syrup">${icon("plus", 16)}Thêm nguyên liệu syrup</button><button class="nn-btn nn-btn-ghost nn-btn-sm" data-add="fiber">${icon("plus", 16)}Thêm phần sợi</button><button class="nn-btn nn-btn-ghost nn-btn-sm" data-add="absorb">${icon("plus", 16)}Thêm dung dịch ngâm thấm</button></div>`;
 }
@@ -108,6 +112,9 @@ function refreshComputed(container, r) {
     const tr = container.querySelector(`tr[data-line="${l.uid}"]`);
     if (!tr) return;
     const cl = res.lines[i];
+    tr.querySelector('[data-c="y"]').textContent = fmt(cl.Y, 4);
+    tr.querySelector('[data-f="yield"]').placeholder = yPh(cl.Y1);
+    tr.querySelector('[data-f="y2"]').placeholder = yPh(cl.Y2);
     tr.querySelector('[data-c="pct"]').textContent = fmtPct(cl.pct, 4);
     tr.querySelector('[data-c="grams"]').textContent = fmtSmart(cl.grams);
     tr.querySelector('[data-c="price"]').textContent = fmtSmart(cl.price);
@@ -139,8 +146,8 @@ function bindLines(container, r, onChange, rerender) {
     if (!tr || !f) return;
     const l = r.lines.find((x) => x.uid === tr.dataset.line);
     if (f === "value") { l.value = txtVal(e.target.value, r.mode); l.err = undefined; e.target.classList.remove("warn"); }
-    if (f === "yield") { const t = e.target.value.trim(); l.yield = t === "" ? null : parseNum(t); }
-    if (f === "value" || f === "yield") onChange();
+    if (f === "yield" || f === "y2") { const t = e.target.value.trim(); const v = parseNum(t); l[f] = t === "" || isNaN(v) ? null : v; }
+    if (f === "value" || f === "yield" || f === "y2") onChange();
   });
   container.addEventListener("click", (e) => {
     const rm = e.target.closest('[data-f="rm"]');
@@ -161,8 +168,8 @@ function resultPanel(r, res, specId, qty) {
     const rows = batchBom(res, qty, spec, S.settings);
     const tot = rows.reduce((a, x) => a + x.cost, 0);
     bom = `<div class="card"><div class="card-head"><h2>${qty === 1 ? "BOM cho 1 chai" : `BOM theo mẻ — ${fmt(qty)} chai`}</h2>${status("info", qty === 1 ? `${fmt(tot, 1)} đ/chai` : `${fmt(tot)} đ · ${fmt(tot / qty, 1)} đ/chai`)}</div>
-    <div class="nn-table-wrap"><table class="nn-table dense"><thead><tr><th>Mã NL</th><th>Tên nguyên liệu</th><th>ĐVT</th><th class="num">Số lượng</th><th class="num">% Hao hụt</th><th class="num">SL + hao hụt</th><th class="num">Thành tiền (đ)</th></tr></thead><tbody>
-    ${rows.map((x) => `<tr><td class="nn-mono">${esc(x.code || "—")}</td><td>${esc(x.name)}</td><td>${esc(x.unit)}</td><td class="num">${fmtSmart(x.qty)}</td><td class="num">${fmtPct(x.loss, 2)}</td><td class="num">${fmtSmart(x.qtyLoss)}</td><td class="num">${fmt(x.cost, qty < 10 ? 2 : 0)}</td></tr>`).join("")}
+    <div class="nn-table-wrap"><table class="nn-table dense"><thead><tr><th>Mã NL</th><th>Tên nguyên liệu</th><th>ĐVT</th><th class="num" title="Đã nhân Y1">Số lượng BTP (× Y1)</th><th class="num">Y2</th><th class="num">SL cần (× Y2)</th><th class="num">Thành tiền (đ)</th></tr></thead><tbody>
+    ${rows.map((x) => `<tr><td class="nn-mono">${esc(x.code || "—")}</td><td>${esc(x.name)}</td><td>${esc(x.unit)}</td><td class="num">${fmtSmart(x.qty)}</td><td class="num">${fmt(x.y2, 4)}</td><td class="num">${fmtSmart(x.qtyLoss)}</td><td class="num">${fmt(x.cost, qty < 10 ? 2 : 0)}</td></tr>`).join("")}
     </tbody><tfoot><tr class="tot"><td colspan="6">Tổng chi phí ${qty === 1 ? "1 chai" : "mẻ"} (gồm bao bì ${esc(spec?.name || "")})</td><td class="num">${fmt(tot, qty < 10 ? 1 : 0)}</td></tr></tfoot></table></div></div>`;
   }
   return `

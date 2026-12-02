@@ -40,8 +40,8 @@ export const SEED_SETTINGS = {
   sweet_tolerance: 0.05,  // Độ ngọt cho phép lệch ±5%
   default_range: 0.2,     // Khoảng thay đổi mặc định ±20% khi NL chưa có min/max
   default_weight: 72,
-  default_yield: 1.03,
-  default_loss: 0.01,
+  default_yield: 1.03,    // Y1 mặc định: định mức bán thành phẩm
+  default_y2: 1.0101,     // Y2 mặc định: định mức sản xuất = 1 / (1 − 1% hao hụt)
   absorb_total: 117,      // Dung dịch ngâm thấm = sợi × (117 − 20) / 20
   absorb_base: 20,
   soak_factor: 20,        // Nước ngâm yến = khối lượng sợi × 20

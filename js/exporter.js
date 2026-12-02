@@ -4,7 +4,7 @@
 //  - Sheet BOM theo mẻ sản xuất
 //  - File mẫu chuẩn để nhập công thức
 // =====================================================================
-import { calcRecipe, pricing, batchBom, MODES, absorbRatio } from "./calc.js";
+import { calcRecipe, pricing, batchBom, MODES, absorbRatio, ingY1, ingY2, defaultY1, defaultY2 } from "./calc.js";
 
 const L = (n) => { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
 const thin = { style: "thin", color: { argb: "FFB8B2A6" } };
@@ -43,13 +43,14 @@ export async function exportReport(opts) {
   wb.creator = "R&D - Tính toán và Tối ưu Giá thành Sản phẩm";
   wb.calcProperties.fullCalcOnLoad = true;
   const used = new Set();
-  const ws = wb.addWorksheet(safeSheet(opts.title || "Báo cáo chi phí", used), { views: [{ state: "frozen", xSplit: 5, ySplit: 6 }] });
+  const ws = wb.addWorksheet(safeSheet(opts.title || "Báo cáo chi phí", used), { views: [{ state: "frozen", xSplit: 7, ySplit: 6 }] });
 
-  const B0 = 6; // cột F
+  // Cột cố định: A TT · B Nguyên liệu · C Đơn vị · D Y1 · E Y2 · F Y tổng (= D × E) · G Đơn giá
+  const B0 = 8; // cột H
   const bc = (b, k) => B0 + b * 3 + k; // k: 0=%,1=KL,2=giá
   const lastCol = bc(recipes.length - 1, 2);
   const srcCol = lastCol + 2;
-  ws.getColumn(1).width = 7; ws.getColumn(2).width = 40; ws.getColumn(3).width = 8; ws.getColumn(4).width = 11; ws.getColumn(5).width = 12;
+  ws.getColumn(1).width = 7; ws.getColumn(2).width = 40; ws.getColumn(3).width = 8; ws.getColumn(4).width = 10; ws.getColumn(5).width = 10; ws.getColumn(6).width = 10; ws.getColumn(7).width = 12;
   for (let c = B0; c <= lastCol; c++) ws.getColumn(c).width = 14;
   ws.getColumn(srcCol).width = 14;
 
@@ -73,7 +74,7 @@ export async function exportReport(opts) {
     h.font = { bold: true }; h.alignment = { horizontal: "center", wrapText: true }; h.fill = r.is_current ? F_KEY : F_SEC;
   });
   ws.getRow(5).height = 32;
-  const head = ["TT", "Nguyên liệu", "Đơn vị", "Định mức chế biến Y", "Đơn giá VND/g"];
+  const head = ["TT", "Nguyên liệu", "Đơn vị", "Y1 — Định mức BTP", "Y2 — Định mức SX", "Y tổng (Y1 × Y2)", "Đơn giá VND/g"];
   head.forEach((t, i) => (ws.getCell(6, i + 1).value = t));
   recipes.forEach((r, b) => {
     ws.getCell(6, bc(b, 0)).value = r.mode === "gram" ? "% chai (tính)" : r.mode === "pct_total" ? "% chai" : "% syrup";
@@ -92,12 +93,18 @@ export async function exportReport(opts) {
     const k = keyOf(l);
     if (seen.has(k)) return;
     seen.add(k);
-    (l.part === "fiber" ? rowsFiber : rowsSyrup).push({ key: k, name: l.label || l.name, ing: l.ing, Y: l.Y, price: l.price });
+    (l.part === "fiber" ? rowsFiber : rowsSyrup).push({ key: k, name: l.label || l.name, ing: l.ing, Y1: l.Y1, Y2: l.Y2, price: l.price });
   }));
   const hasAbsorb = res.some((rr) => rr.absorb.length);
   const soakCa = [];
   res.forEach((rr) => rr.soak.lines.forEach((x) => { if (x.ing?.sub_group !== "Nước" && !soakCa.find((s) => s.ing?.id === x.ing?.id)) soakCa.push(x); }));
   const water = ingredients.find((i) => i.sub_group === "Nước") || { name: "Nước", price: 0.0225, yield_factor: 1.03 };
+  const NF_Y = "0.0000";
+  const yCells = (r, Y1, Y2) => {
+    ws.getCell(r, 4).value = +(+Y1).toFixed(4); ws.getCell(r, 4).numFmt = NF_Y;
+    ws.getCell(r, 5).value = +(+Y2).toFixed(4); ws.getCell(r, 5).numFmt = NF_Y;
+    ws.getCell(r, 6).value = fv(`D${r}*E${r}`, Y1 * Y2); ws.getCell(r, 6).numFmt = NF_Y;
+  };
 
   let row = 7;
   const secRow = (t) => { const c = ws.getCell(row, 1); c.value = t; c.font = { bold: true }; ws.getRow(row).eachCell({ includeEmpty: true }, (x, ci) => { if (ci <= lastCol) x.fill = F_SEC; }); for (let ci = 1; ci <= lastCol; ci++) ws.getCell(row, ci).fill = F_SEC; row++; };
@@ -106,9 +113,9 @@ export async function exportReport(opts) {
     ws.getCell(r, 1).value = tt++;
     ws.getCell(r, 2).value = it.name;
     ws.getCell(r, 3).value = "g";
-    ws.getCell(r, 4).value = +it.Y.toFixed(4);
-    ws.getCell(r, 5).value = it.price;
-    ws.getCell(r, 5).numFmt = it.price < 1 ? "0.0000" : "#,##0.##";
+    yCells(r, it.Y1, it.Y2);
+    ws.getCell(r, 7).value = it.price;
+    ws.getCell(r, 7).numFmt = it.price < 1 ? "0.0000" : "#,##0.##";
   };
 
   secRow("Phần Syrup");
@@ -127,21 +134,22 @@ export async function exportReport(opts) {
     ws.getCell(absorbRow, 1).value = tt++;
     ws.getCell(absorbRow, 2).value = "Dung dịch ngâm thấm vào (theo tỷ lệ pha nước ngâm)";
     ws.getCell(absorbRow, 3).value = "g";
-    ws.getCell(absorbRow, 4).value = res.find((x) => x.absorb.length)?.absorb[0].Y ?? 1.03;
+    const ab0 = res.find((x) => x.absorb.length)?.absorb[0];
+    yCells(absorbRow, ab0?.Y1 ?? defaultY1(st), ab0?.Y2 ?? defaultY2(st));
   }
   secRow("Nước ngâm yến");
   const soakTotalRow = row++;
   ws.getCell(soakTotalRow, 2).value = "Tổng dung dịch ngâm (= sợi × hệ số)";
   const soakStart = row;
-  soakCa.forEach((x) => { x.row = row; baseCells(row, { name: x.name, Y: x.Y, price: x.price }); row++; });
+  soakCa.forEach((x) => { x.row = row; baseCells(row, { name: x.name, Y1: x.Y1, Y2: x.Y2, price: x.price }); row++; });
   const waterRow = row++;
-  baseCells(waterRow, { name: water.name + " D", Y: +water.yield_factor || 1.03, price: +water.price || 0 });
+  baseCells(waterRow, { name: water.name + " D", Y1: ingY1(water, st), Y2: ingY2(water, st), price: +water.price || 0 });
   const soakEnd = waterRow;
   const sumCostRow = row++, soakCostRow = row++, bottleRow = row++;
   ws.getCell(sumCostRow, 1).value = "Cost";
   ws.getCell(sumCostRow, 2).value = "Tổng Syrup + sợi"; ws.getCell(soakCostRow, 2).value = "Nước ngâm yến"; ws.getCell(bottleRow, 2).value = "Tổng 1 chai";
   [sumCostRow, soakCostRow, bottleRow].forEach((r) => (ws.getCell(r, 3).value = "đ"));
-  ws.getCell(row, 2).value = "Với: Y = Thành phẩm / nguyên liệu"; ws.getCell(row, 2).font = { italic: true, color: { argb: "FF5F5A50" } }; row++;
+  ws.getCell(row, 2).value = "Với: Y1 = định mức bán thành phẩm; Y2 = định mức sản xuất; Y tổng = Y1 × Y2; Thành tiền = Khối lượng × Y tổng × Đơn giá"; ws.getCell(row, 2).font = { italic: true, color: { argb: "FF5F5A50" } }; row++;
   const unitCostRow = row++;
   ws.getCell(unitCostRow, 2).value = "Giá thành nguyên liệu VND/ chai";
   ws.getCell(unitCostRow, 2).font = { bold: true };
@@ -173,7 +181,7 @@ export async function exportReport(opts) {
       if (absorbRow) parts.push(`${K}${absorbRow}`);
       return parts.join("-") || "0";
     };
-    const setCost = (rw, l) => { const c = ws.getCell(`${C}${rw}`); c.value = fv(`$D${rw}*${K}${rw}*$E${rw}`, l?.cost); c.numFmt = NF_VND; };
+    const setCost = (rw, l) => { const c = ws.getCell(`${C}${rw}`); c.value = fv(`$F${rw}*${K}${rw}*$G${rw}`, l?.cost); c.numFmt = NF_VND; };
     for (const it of rowsSyrup) {
       const l = lmap.get(it.key); const rw = it.row;
       if (!l) continue;
@@ -228,7 +236,7 @@ export async function exportReport(opts) {
         if (r.mode === "gram") { ck.value = fv(`${fiberK}*${ratioTxt}`, ab.grams); cp.value = fv(`${K}${absorbRow}/${W}`, ab.pct); }
         else { cp.value = fv(`${fiberP}*${ratioTxt}`, ab.pct); ck.value = fv(`${P}${absorbRow}*${W}`, ab.grams); }
         const cc = ws.getCell(`${C}${absorbRow}`);
-        cc.value = fv(`$D${absorbRow}*${K}${absorbRow}*SUMPRODUCT(${P}${soakStart}:${P}${soakEnd},$E${soakStart}:$E${soakEnd})`, ab.cost);
+        cc.value = fv(`$F${absorbRow}*${K}${absorbRow}*SUMPRODUCT(${P}${soakStart}:${P}${soakEnd},$G${soakStart}:$G${soakEnd})`, ab.cost);
         cc.numFmt = NF_VND; cp.numFmt = NF_PCT; ck.numFmt = NF_G;
       }
     }
@@ -321,7 +329,7 @@ export async function exportReport(opts) {
 
 function addBomSheet(wb, name, r, rr, qty, spec, st) {
   const ws = wb.addWorksheet(name);
-  const heads = ["", "Mã BTP", "Tên BTP", "Số lượng", "Đơn vị tính BTP", "Mã Nguyên liệu", "Tên Nguyên liệu", "Đơn vị tính", "Số lượng", "% Hao hụt", "Số lượng hao hụt", "Đơn giá", "Thành tiền"];
+  const heads = ["", "Mã BTP", "Tên BTP", "Số lượng", "Đơn vị tính BTP", "Mã Nguyên liệu", "Tên Nguyên liệu", "Đơn vị tính", "Số lượng BTP (× Y1)", "Y2 — Định mức SX", "Số lượng cần (× Y2)", "Đơn giá", "Thành tiền"];
   heads.forEach((h, i) => { if (!h) return; const c = ws.getCell(2, i + 1); c.value = h; c.font = { bold: true }; c.fill = F_HEAD; c.border = BORDER; c.alignment = { wrapText: true, horizontal: "center", vertical: "middle" }; });
   [3, 12, 30, 10, 10, 13, 45, 11, 13, 10, 15, 11, 15].forEach((w, i) => (ws.getColumn(i + 1).width = w));
   const rows = batchBom(rr, qty, spec, st);
@@ -332,8 +340,8 @@ function addBomSheet(wb, name, r, rr, qty, spec, st) {
     ws.getCell(rw, 7).value = x.name;
     ws.getCell(rw, 8).value = x.unit;
     ws.getCell(rw, 9).value = +x.qty.toFixed(4); ws.getCell(rw, 9).numFmt = "#,##0.####";
-    ws.getCell(rw, 10).value = x.loss; ws.getCell(rw, 10).numFmt = "0.00%";
-    ws.getCell(rw, 11).value = fv(`I${rw}+I${rw}*J${rw}`, x.qtyLoss); ws.getCell(rw, 11).numFmt = "#,##0.####";
+    ws.getCell(rw, 10).value = +(+x.y2).toFixed(4); ws.getCell(rw, 10).numFmt = "0.0000";
+    ws.getCell(rw, 11).value = fv(`I${rw}*J${rw}`, x.qtyLoss); ws.getCell(rw, 11).numFmt = "#,##0.####";
     ws.getCell(rw, 12).value = x.qty ? x.cost / x.qtyLoss : 0; ws.getCell(rw, 12).numFmt = "#,##0.####";
     ws.getCell(rw, 13).value = fv(`K${rw}*L${rw}`, x.cost); ws.getCell(rw, 13).numFmt = NF_VND;
     for (let c = 2; c <= 13; c++) ws.getCell(rw, c).border = BORDER;

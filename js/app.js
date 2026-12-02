@@ -4,7 +4,7 @@
 import { APP_NAME, APP_VERSION } from "./config.js";
 import { db, auth, cloudEnabled } from "./db.js";
 import { S, loadAll, icon, esc, status, alertBox, kpi, field, opts, toast, modal, confirmBox, qs, qsa, val } from "./ui.js";
-import { fmt, fmtSmart, fmtPct, parseNum, fmtDate, calcRecipe, packCost, uid } from "./calc.js";
+import { fmt, fmtSmart, fmtPct, parseNum, fmtDate, calcRecipe, packCost, uid, ingY1, ingY2, defaultY2 } from "./calc.js";
 import { norm } from "./importer.js";
 import { exportTemplate } from "./exporter.js";
 import * as RV from "./views-recipe.js";
@@ -212,6 +212,8 @@ function viewHome(v) {
 
 // ------------------------------------------------------------ nguyên liệu
 const hasPrice = (i) => !(i.price === null || i.price === undefined || i.price === "");
+const fmtY = (v) => fmt(v, 4); // định mức Y1, Y2, Y tổng: 4 số lẻ
+const yTxt = (v) => (v === null || v === undefined || v === "" ? "" : String(+(+v).toFixed(6)).replace(".", ","));
 function viewIngredients(v) {
   const q = new URLSearchParams(location.hash.split("?")[1] || "");
   const st = S.settings;
@@ -229,7 +231,7 @@ function viewIngredients(v) {
     ${field({ id: "f-miss", label: "Giá", type: "select", options: [{ value: "", label: "Tất cả" }, { value: "1", label: "Chưa có giá" }], value: q.get("missing") || "" })}
   </div></div>
   <div class="nn-table-wrap"><table class="nn-table dense"><thead><tr>
-    <th>Mã WMS</th><th>Nguyên liệu</th><th>Loại</th><th>ĐVT</th><th class="num">Đơn giá (đ)</th><th>Nhóm thay thế</th><th class="num">Hệ số ngọt</th><th class="num">Y</th><th class="num">Hao hụt</th><th class="num">Min–Max</th><th></th>
+    <th>Mã WMS</th><th>Nguyên liệu</th><th>Loại</th><th>ĐVT</th><th class="num">Đơn giá (đ)</th><th>Nhóm thay thế</th><th class="num">Hệ số ngọt</th><th class="num" title="Định mức bán thành phẩm">Y1</th><th class="num" title="Định mức sản xuất">Y2</th><th class="num" title="Y1 × Y2">Y tổng</th><th class="num">Min–Max</th><th></th>
   </tr></thead><tbody id="ing-body"></tbody></table></div>
   <p class="small muted" id="ing-count"></p>`;
   const render = () => {
@@ -249,13 +251,14 @@ function viewIngredients(v) {
       <td class="num">${hasPrice(i) ? fmtSmart(+i.price) : status("warning", "Chưa có giá")}</td>
       <td>${esc(i.sub_group || "—")}</td>
       <td class="num">${+i.sweetness ? fmtSmart(+i.sweetness) : "—"}</td>
-      <td class="num">${fmtSmart(+i.yield_factor || 0)}</td>
-      <td class="num">${fmtPct(+i.loss_pct || 0, 2)}</td>
+      <td class="num">${fmtY(ingY1(i, st))}</td>
+      <td class="num">${fmtY(ingY2(i, st))}</td>
+      <td class="num"><b>${fmtY(ingY1(i, st) * ingY2(i, st))}</b></td>
       <td class="num small">${i.min_pct !== null && i.min_pct !== undefined && i.min_pct !== "" ? fmtPct(+i.min_pct) : "—"} – ${i.max_pct !== null && i.max_pct !== undefined && i.max_pct !== "" ? fmtPct(+i.max_pct) : "—"}</td>
       <td class="nowrap">
         <button class="icon-btn" data-hist="${i.id}" title="Lịch sử giá" aria-label="Lịch sử giá">${icon("history")}</button>
         ${auth.isAdmin ? `<button class="icon-btn" data-edit="${i.id}" title="Sửa" aria-label="Sửa">${icon("edit")}</button><button class="icon-btn" data-del="${i.id}" title="Xoá" aria-label="Xoá">${icon("trash")}</button>` : ""}
-      </td></tr>`).join("") || `<tr><td colspan="11" class="muted">Không có nguyên liệu phù hợp</td></tr>`;
+      </td></tr>`).join("") || `<tr><td colspan="12" class="muted">Không có nguyên liệu phù hợp</td></tr>`;
     qs("#ing-count").textContent = `${rows.length} / ${S.ings.length} nguyên liệu`;
   };
   ["f-q", "f-cat", "f-grp", "f-miss"].forEach((id) => qs("#" + id).addEventListener("input", render));
@@ -281,7 +284,7 @@ function viewIngredients(v) {
 
 async function editIngredient(ing) {
   const st = S.settings;
-  const i = ing ? { ...ing } : { id: "ing_" + uid(), name: "", wms: "", unit: "Gram", category: "", price: null, sub_group: "", sweetness: 0, yield_factor: st.default_yield, loss_pct: st.default_loss, min_pct: null, max_pct: null, aliases: [], note: "" };
+  const i = ing ? { ...ing } : { id: "ing_" + uid(), name: "", wms: "", unit: "Gram", category: "", price: null, sub_group: "", sweetness: 0, yield_factor: st.default_yield, y2: defaultY2(st), min_pct: null, max_pct: null, aliases: [], note: "" };
   const pctTxt = (x) => (x === null || x === undefined || x === "" ? "" : String(+(x * 100).toFixed(6)).replace(".", ","));
   const body = `<div class="grid-form">
     ${field({ id: "e-name", label: "Tên nguyên liệu", value: i.name })}
@@ -291,16 +294,25 @@ async function editIngredient(ing) {
     ${field({ id: "e-price", label: "Đơn giá", unit: "đ / đơn vị", value: hasPrice(i) ? String(i.price).replace(".", ",") : "", attrs: 'inputmode="decimal" placeholder="Chưa có giá"' })}
     ${field({ id: "e-grp", label: "Nhóm thay thế", type: "select", value: i.sub_group, options: [{ value: "", label: "(Không thay thế)" }, ...st.sub_groups] })}
     ${field({ id: "e-sweet", label: "Hệ số ngọt (đường = 1)", value: String(i.sweetness ?? 0).replace(".", ","), attrs: 'inputmode="decimal"' })}
-    ${field({ id: "e-y", label: "Định mức chế biến Y", value: String(i.yield_factor ?? 1.03).replace(".", ","), attrs: 'inputmode="decimal"' })}
-    ${field({ id: "e-loss", label: "Hao hụt sản xuất", unit: "%", value: pctTxt(i.loss_pct), attrs: 'inputmode="decimal"' })}
+    ${field({ id: "e-y", label: "Y1 — Định mức bán thành phẩm", value: yTxt(ingY1(i, st)), attrs: 'inputmode="decimal"' })}
+    ${field({ id: "e-y2", label: "Y2 — Định mức sản xuất", value: yTxt(ingY2(i, st)), attrs: 'inputmode="decimal"' })}
+    ${field({ id: "e-yt", label: "Y tổng = Y1 × Y2", value: fmtY(ingY1(i, st) * ingY2(i, st)), attrs: "readonly tabindex=\"-1\"", hint: "Tự tính, dùng cho chi phí 1 chai và BOM" })}
     ${field({ id: "e-min", label: "Tỷ lệ tối thiểu", unit: "%", value: pctTxt(i.min_pct), attrs: 'inputmode="decimal" placeholder="Không giới hạn"' })}
     ${field({ id: "e-max", label: "Tỷ lệ tối đa", unit: "%", value: pctTxt(i.max_pct), attrs: 'inputmode="decimal" placeholder="Không giới hạn"' })}
   </div>
   <div style="margin-top:12px">${field({ id: "e-alias", label: "Tên khác trong file công thức (mỗi dòng 1 tên)", type: "textarea", value: (i.aliases || []).join("\n") })}</div>
   <div style="margin-top:12px">${field({ id: "e-note", label: "Ghi chú", value: i.note || "" })}</div>`;
+  const yInput = (id) => { const t = val(id).trim(); const v = parseNum(t); return t === "" || isNaN(v) || v <= 0 ? null : v; };
   return modal({
     title: ing ? "Sửa nguyên liệu" : "Thêm nguyên liệu", body,
+    onOpen: (d) => {
+      const upd = () => { const y1 = yInput("e-y"), y2 = yInput("e-y2"); qs("#e-yt").value = y1 && y2 ? fmtY(y1 * y2) : "—"; };
+      d.querySelector("#e-y").addEventListener("input", upd);
+      d.querySelector("#e-y2").addEventListener("input", upd);
+    },
     onOk: async () => {
+      const y1 = yInput("e-y"), y2 = yInput("e-y2");
+      if (!y1 || !y2) { toast("Y1 và Y2 phải là số lớn hơn 0", "warning"); return false; }
       const name = val("e-name").trim();
       if (!name) { toast("Nhập tên nguyên liệu", "warning"); return false; }
       const pv = val("e-price").trim();
@@ -309,9 +321,10 @@ async function editIngredient(ing) {
       const pct = (id) => { const t = val(id).trim(); return t === "" ? null : parseNum(t) / 100; };
       const next = {
         ...i, name, wms: val("e-wms").trim(), category: val("e-cat"), unit: val("e-unit"), price, sub_group: val("e-grp"),
-        sweetness: parseNum(val("e-sweet")) || 0, yield_factor: parseNum(val("e-y")) || 1, loss_pct: pct("e-loss") ?? 0,
+        sweetness: parseNum(val("e-sweet")) || 0, yield_factor: y1, y2,
         min_pct: pct("e-min"), max_pct: pct("e-max"), aliases: val("e-alias").split("\n").map((x) => x.trim()).filter(Boolean), note: val("e-note"),
       };
+      delete next.loss_pct; // đã chuyển sang Y2
       if (ing && (ing.price ?? null) !== (price ?? null)) {
         await db.upsert("price_history", { id: "ph_" + uid(), ingredient_id: i.id, name, old_price: ing.price ?? null, new_price: price, changed_at: new Date().toISOString(), changed_by: auth.displayName });
       }
@@ -363,7 +376,7 @@ async function importPrices(file) {
     const price = p === "" || p === null ? null : +p;
     const ex = S.ings.find((i) => (code && i.wms === code) || norm(i.name) === norm(name));
     if (ex) { if (price !== null && !isNaN(price) && +ex.price !== price) changes.push({ ing: ex, price }); }
-    else added.push({ id: "ing_" + uid(), name, wms: code, unit: cUnit ? String(cv(row.getCell(cUnit)) || "Gram") : "Gram", category: cCat ? String(cv(row.getCell(cCat)) || "") : "", price: isNaN(price) ? null : price, sub_group: "", sweetness: 0, yield_factor: S.settings.default_yield, loss_pct: S.settings.default_loss, min_pct: null, max_pct: null, aliases: [], note: "" });
+    else added.push({ id: "ing_" + uid(), name, wms: code, unit: cUnit ? String(cv(row.getCell(cUnit)) || "Gram") : "Gram", category: cCat ? String(cv(row.getCell(cCat)) || "") : "", price: isNaN(price) ? null : price, sub_group: "", sweetness: 0, yield_factor: S.settings.default_yield, y2: defaultY2(S.settings), min_pct: null, max_pct: null, aliases: [], note: "" });
   });
   const ok = await modal({
     title: "Cập nhật giá từ Excel", okText: `Cập nhật ${changes.length} giá, thêm ${added.length} NL`,
@@ -461,8 +474,8 @@ async function viewSettings(v) {
   </div></div>
   <div class="card"><div class="card-head"><h2>Mặc định công thức & tối ưu</h2></div><div class="grid-form">
     ${field({ id: "s-w", label: "Trọng lượng mặc định", unit: "g", value: st.default_weight, attrs: `inputmode="decimal" ${dis}` })}
-    ${field({ id: "s-y", label: "Định mức chế biến Y", value: String(st.default_yield).replace(".", ","), attrs: `inputmode="decimal" ${dis}` })}
-    ${field({ id: "s-loss", label: "Hao hụt mặc định", unit: "%", value: pct(st.default_loss), attrs: `inputmode="decimal" ${dis}` })}
+    ${field({ id: "s-y", label: "Y1 mặc định (định mức bán thành phẩm)", value: yTxt(st.default_yield), attrs: `inputmode="decimal" ${dis}` })}
+    ${field({ id: "s-y2", label: "Y2 mặc định (định mức sản xuất)", value: yTxt(defaultY2(st)), attrs: `inputmode="decimal" ${dis}`, hint: "Dùng cho nguyên liệu mới. Y tổng = Y1 × Y2" })}
     ${field({ id: "s-at", label: "Hệ số ngâm thấm — tổng", value: st.absorb_total, attrs: `inputmode="decimal" ${dis}`, hint: "Dung dịch ngâm thấm = sợi × (tổng − gốc) / gốc" })}
     ${field({ id: "s-ab", label: "Hệ số ngâm thấm — gốc", value: st.absorb_base, attrs: `inputmode="decimal" ${dis}` })}
     ${field({ id: "s-sf", label: "Hệ số nước ngâm yến", unit: "× sợi", value: st.soak_factor, attrs: `inputmode="decimal" ${dis}` })}
@@ -530,11 +543,11 @@ async function viewSettings(v) {
     const lines = (id) => val(id).split("\n").map((x) => x.trim()).filter(Boolean);
     const next = {
       ...st, overhead: n("s-oh"), margin: p("s-m"), ck_npp: p("s-npp"), ck_dl: p("s-dl"), vat: p("s-vat"),
-      default_weight: n("s-w"), default_yield: n("s-y"), default_loss: p("s-loss"), absorb_total: n("s-at"), absorb_base: n("s-ab"),
+      default_weight: n("s-w"), default_yield: n("s-y"), default_y2: n("s-y2"), absorb_total: n("s-at"), absorb_base: n("s-ab"),
       soak_factor: n("s-sf"), soak_calcium_pct: p("s-sc"), sweet_tolerance: p("s-tol"), default_range: p("s-rg"),
       categories: lines("s-cat"), sub_groups: lines("s-grp"), units: lines("s-unit"), reporters: lines("s-rep"), products: lines("s-prod"), id: "main",
     };
-    for (const k of ["overhead", "margin", "ck_npp", "ck_dl", "vat", "default_weight", "default_yield"]) if (isNaN(next[k])) return toast("Có ô số không hợp lệ", "danger");
+    for (const k of ["overhead", "margin", "ck_npp", "ck_dl", "vat", "default_weight", "default_yield", "default_y2"]) if (isNaN(next[k])) return toast("Có ô số không hợp lệ", "danger");
     await db.upsert("settings", next); await loadAll(); toast("Đã lưu cài đặt");
   };
   if (admin && cloudEnabled) {

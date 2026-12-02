@@ -17,6 +17,23 @@ export const PARTS = { syrup: "Syrup", fiber: "Sợi (yến…)", absorb: "Dung 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const num = (v, d = 0) => (v === null || v === undefined || v === "" || isNaN(+v) ? d : +v);
 
+// ---------------------------------------------------------------- định mức
+//  Y1 = định mức bán thành phẩm (yield_factor), Y2 = định mức sản xuất (y2)
+//  Y tổng = Y1 × Y2 ; lượng nguyên liệu cần = gram trong chai × Y tổng
+//  Dữ liệu cũ chỉ có "hao hụt" (loss_pct) → Y2 = 1 / (1 − hao hụt), làm tròn 4 số lẻ
+const r4 = (x) => Math.round(x * 1e4) / 1e4;
+export const lossToY2 = (loss) => (num(loss) >= 1 ? 1 : r4(1 / (1 - num(loss))));
+export const defaultY1 = (st = {}) => num(st.default_yield, 1.03);
+export const defaultY2 = (st = {}) =>
+  st.default_y2 !== null && st.default_y2 !== undefined && st.default_y2 !== "" ? num(st.default_y2, 1.0101) : lossToY2(num(st.default_loss, 0.01));
+export const ingY1 = (ing, st = {}) => num(ing?.yield_factor, defaultY1(st));
+export function ingY2(ing, st = {}) {
+  if (ing && ing.y2 !== null && ing.y2 !== undefined && ing.y2 !== "") return num(ing.y2, defaultY2(st));
+  if (ing && ing.loss_pct !== null && ing.loss_pct !== undefined && ing.loss_pct !== "") return lossToY2(ing.loss_pct);
+  return defaultY2(st);
+}
+export const ingYTotal = (ing, st = {}) => ingY1(ing, st) * ingY2(ing, st);
+
 export function absorbRatio(r) {
   const a = r.absorb || {};
   const base = num(a.base, 20) || 20;
@@ -44,12 +61,15 @@ export function calcRecipe(r, ingredients, settings = {}) {
   const ratio = absorbRatio(r);
   const warnings = [];
   const lines = (r.lines || []).map((l) => ({ ...l }));
-  const defY = num(settings.default_yield, 1.03);
+  const yOf = (ing) => { const Y1 = ingY1(ing, settings), Y2 = ingY2(ing, settings); return { Y1, Y2, Y: Y1 * Y2 }; };
 
   for (const l of lines) {
     l.ing = ingMap.get(l.ingredient_id) || null;
     l.name = l.part === "absorb" ? "Dung dịch ngâm thấm vào" : l.ing ? l.ing.name : l.raw_name || "(chưa chọn NL)";
-    l.Y = num(l.yield ?? l.ing?.yield_factor, defY);
+    // l.yield / l.y2: ghi đè riêng cho dòng công thức (để trống = lấy theo nguyên liệu)
+    l.Y1 = num(l.yield, ingY1(l.ing, settings));
+    l.Y2 = num(l.y2, ingY2(l.ing, settings));
+    l.Y = l.Y1 * l.Y2; // Y tổng
     if (l.part === "absorb") {
       l.price = soakPrice(r, ingMap, water);
     } else {
@@ -119,8 +139,8 @@ export function calcRecipe(r, ingredients, settings = {}) {
     soak.total = fiberGrams * soak.factor;
     const c = num(s.calcium_pct, 0);
     const ca = ingMap.get(s.calcium_id);
-    if (ca && c > 0) soak.lines.push({ name: ca.name, ing: ca, pct: c, grams: c * soak.total, Y: num(ca.yield_factor, defY), price: num(ca.price) });
-    soak.lines.push({ name: water.name || "Nước", ing: water, pct: 1 - (ca ? c : 0), grams: (1 - (ca ? c : 0)) * soak.total, Y: num(water.yield_factor, defY), price: num(water.price) });
+    if (ca && c > 0) soak.lines.push({ name: ca.name, ing: ca, pct: c, grams: c * soak.total, ...yOf(ca), price: num(ca.price) });
+    soak.lines.push({ name: water.name || "Nước", ing: water, pct: 1 - (ca ? c : 0), grams: (1 - (ca ? c : 0)) * soak.total, ...yOf(water), price: num(water.price) });
     soak.lines.forEach((x) => (x.cost = x.grams * x.Y * x.price));
     soak.cost = soak.lines.reduce((a, x) => a + x.cost, 0);
   }
@@ -159,15 +179,15 @@ export function pricing(materialCost, spec, st = {}) {
 
 /** BOM theo mẻ sản xuất (số chai) */
 export function batchBom(res, qty, spec, settings = {}) {
-  const defLoss = num(settings.default_loss, 0.01);
+  // qty = số lượng bán thành phẩm (đã × Y1); qtyLoss = số lượng cần cho sản xuất (× Y2)
   const rows = [];
-  const add = (code, name, unit, perUnit, loss, price) => {
+  const add = (code, name, unit, perUnit, y2, price) => {
     const q = perUnit * qty;
-    rows.push({ code, name, unit, perUnit, qty: q, loss, qtyLoss: q * (1 + loss), cost: q * (1 + loss) * price });
+    rows.push({ code, name, unit, perUnit, qty: q, y2, qtyLoss: q * y2, cost: q * y2 * price });
   };
   for (const l of res.lines) {
     if (l.part === "absorb") continue;
-    add(l.ing?.wms || "", l.name, l.ing?.unit || "Gram", num(l.grams) * l.Y, num(l.ing?.loss_pct, defLoss), l.price);
+    add(l.ing?.wms || "", l.name, l.ing?.unit || "Gram", num(l.grams) * l.Y1, l.Y2, l.price);
   }
   // dung dịch ngâm thấm + nước ngâm: quy về canxi + nước
   const mix = new Map();
@@ -175,17 +195,17 @@ export function batchBom(res, qty, spec, settings = {}) {
   const ca = res.soak.lines.find((x) => x.ing && x.ing.sub_group !== "Nước");
   const w = res.soak.lines.find((x) => !ca || x !== ca);
   const absorbG = res.absorb.reduce((a, l) => a + num(l.grams), 0);
-  const absorbY = res.absorb[0]?.Y || 1.03;
+  const absorbY1 = res.absorb[0]?.Y1 || defaultY1(settings);
   if (absorbG > 0) {
     const c = ca ? ca.pct : 0;
-    if (ca) pushMix(ca.ing, absorbG * c, absorbY);
-    if (w) pushMix(w.ing, absorbG * (1 - c), absorbY);
+    if (ca) pushMix(ca.ing, absorbG * c, absorbY1);
+    if (w) pushMix(w.ing, absorbG * (1 - c), absorbY1);
   }
-  for (const x of res.soak.lines) pushMix(x.ing, x.grams, x.Y);
-  for (const { ing, g } of mix.values()) add(ing.wms || "", `${ing.name} (ngâm yến)`, ing.unit || "Gram", g, num(ing.loss_pct, defLoss), num(ing.price));
+  for (const x of res.soak.lines) pushMix(x.ing, x.grams, x.Y1);
+  for (const { ing, g } of mix.values()) add(ing.wms || "", `${ing.name} (ngâm yến)`, ing.unit || "Gram", g, ingY2(ing, settings), num(ing.price));
   for (const it of spec?.items || []) {
     if (!num(it.price)) continue;
-    add(it.wms || "", it.name, it.unit || "Cái", 1 / (num(it.per, 1) || 1), num(it.loss_pct, defLoss), num(it.price));
+    add(it.wms || "", it.name, it.unit || "Cái", 1 / (num(it.per, 1) || 1), ingY2(it, settings), num(it.price));
   }
   return rows;
 }

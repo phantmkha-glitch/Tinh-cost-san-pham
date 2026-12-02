@@ -3,7 +3,7 @@
 //  Ràng buộc: min/max từng NL · chỉ thay NL cùng nhóm thay thế · giữ độ ngọt tương đương
 //  Trả về 3 phương án: Thận trọng · Tối ưu trong giới hạn · Thay thế NL + tối ưu
 // =====================================================================
-import { calcRecipe, uid } from "./calc.js";
+import { calcRecipe, uid, ingYTotal } from "./calc.js";
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const num = (v, d = 0) => (v === null || v === undefined || v === "" || isNaN(+v) ? d : +v);
@@ -99,7 +99,7 @@ export function substitutionCandidates(recipe, ingMap, allowedIds) {
     if (!ing || !ing.sub_group || l.part === "absorb" || l.balance || l.locked || !num(l.value)) continue;
     if (["Nước", "Yến"].includes(ing.sub_group)) continue;
     const sweet = num(ing.sweetness) > 0;
-    const unit = (i) => (num(i.price) * num(i.yield_factor, 1.03)) / (sweet ? num(i.sweetness) || Infinity : 1);
+    const unit = (i) => (num(i.price) * ingYTotal(i)) / (sweet ? num(i.sweetness) || Infinity : 1);
     const cur = unit(ing);
     for (const alt of all) {
       if (alt.id === ing.id || alt.sub_group !== ing.sub_group) continue;
