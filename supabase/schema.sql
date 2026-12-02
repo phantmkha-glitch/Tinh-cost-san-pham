@@ -15,7 +15,7 @@ create table if not exists public.profiles (
 
 -- Email Admin (đổi/thêm nếu cần)
 create or replace function public.admin_emails() returns text[]
-language sql immutable as $$ select array['email-admin@vidu.com']::text[] $$;
+language sql immutable as $$ select array['phantmkha@gmail.com']::text[] $$;
 
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -102,3 +102,16 @@ begin
 end $$;
 drop trigger if exists guard_role on public.profiles;
 create trigger guard_role before update on public.profiles for each row execute function public.guard_role();
+
+-- 3) Cấp quyền truy cập bảng cho người đã đăng nhập ------------------------
+-- Project Supabase mới không tự cấp quyền bảng nữa; thiếu phần này app báo
+-- "permission denied for table ...". RLS ở trên vẫn quyết định ai được làm gì.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  public.profiles, public.ingredients, public.packaging, public.settings,
+  public.recipes, public.price_history
+  to authenticated;
+grant execute on function public.is_admin(), public.can_edit(), public.admin_emails() to authenticated;
+-- Cho workflow keep-alive (dùng anon key) gọi được; RLS chỉ cho anon nhận danh sách rỗng.
+grant usage on schema public to anon;
+grant select on public.settings to anon;
