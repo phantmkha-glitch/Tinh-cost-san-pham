@@ -3,8 +3,8 @@
 // =====================================================================
 // 1) Vào Supabase > Project Settings > API, chép "Project URL" và "anon public key".
 // 2) Dán vào 2 dòng dưới. Để trống = chạy chế độ thử (dữ liệu chỉ lưu trên máy này).
-export const SUPABASE_URL = "";
-export const SUPABASE_ANON_KEY = "";
+export const SUPABASE_URL = "https://zgvgbalqlracxqmznpxj.supabase.co";
+export const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpndmdiYWxxbHJhY3hxbXpucHhqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxODk3NjQsImV4cCI6MjExMTc2NTc2NH0.iN_gEbXsW96XlL7xiUdLcUv3ztdK0mQIoChqPkOkAqY";
 
 // Email được tự động cấp quyền Admin khi đăng ký (sửa giá NL, bao bì, tham số).
 export const ADMIN_EMAILS = ["email-admin@vidu.com"];
