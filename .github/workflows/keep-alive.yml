@@ -11,26 +11,39 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     permissions:
-      actions: write   # để tự bật lại lịch chạy ở bước cuối
+      actions: write   # để bước cuối bật lại lịch chạy
     steps:
       - name: Đọc 1 dòng từ bảng settings
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "Thiếu secret SUPABASE_URL hoặc SUPABASE_ANON_KEY"; exit 1
+          # Dọn lỗi hay gặp khi dán secret: khoảng trắng, dấu ngoặc kép, dấu / hoặc /rest/v1 ở cuối URL
+          URL=$(printf '%s' "$SUPABASE_URL" | tr -d '"[:space:]')
+          URL=${URL%/}; URL=${URL%/rest/v1}; URL=${URL%/}
+          KEY=$(printf '%s' "$SUPABASE_ANON_KEY" | tr -d '"[:space:]')
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "::error::Thiếu secret SUPABASE_URL hoặc SUPABASE_ANON_KEY (Settings > Secrets and variables > Actions)"
+            exit 1
           fi
           code=$(curl -sS -o resp.txt -w "%{http_code}" \
-            "$SUPABASE_URL/rest/v1/settings?select=id&limit=1" \
-            -H "apikey: $SUPABASE_ANON_KEY" \
-            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+            "$URL/rest/v1/settings?select=id&limit=1" \
+            -H "apikey: $KEY" \
+            -H "Authorization: Bearer $KEY") || code="000"
           echo "HTTP $code"
-          cat resp.txt
-          [ "$code" = "200" ]
+          cat resp.txt 2>/dev/null; echo
+          case "$code" in
+            200) echo "Supabase đang hoạt động." ;;
+            401|403) echo "::error::HTTP $code - Khoá anon sai hoặc chưa chạy schema.sql bản mới (cấp quyền đọc bảng settings)"; exit 1 ;;
+            404) echo "::error::HTTP 404 - SUPABASE_URL sai, phải có dạng https://xxxx.supabase.co"; exit 1 ;;
+            000) echo "::error::Không kết nối được - kiểm tra SUPABASE_URL hoặc Supabase đang Paused (bấm Resume project)"; exit 1 ;;
+            *)   echo "::error::HTTP $code - Supabase báo lỗi, có thể đang Paused (bấm Resume project)"; exit 1 ;;
+          esac
 
-      - name: Gia hạn lịch chạy (chống GitHub tự tắt sau 60 ngày)
+      - name: Bật lại lịch chạy (nếu bị GitHub tắt)
         if: always()
+        continue-on-error: true   # bước phụ: lỗi ở đây không làm hỏng lần chạy
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow enable keep-alive.yml --repo "$GITHUB_REPOSITORY"
+        # Gọi thẳng API "enable": workflow đang bật thì không báo lỗi (khác với lệnh gh workflow enable)
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/keep-alive.yml/enable" && echo "Lịch chạy đang bật."
